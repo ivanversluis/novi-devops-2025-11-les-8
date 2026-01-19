@@ -1,14 +1,45 @@
 const express = require('express');
 const app = express();
+const client = require('prom-client');
 
 // Middleware
 app.use(express.json());
 
+// Default metrics (CPU, memory, etc.)
+client.collectDefaultMetrics();
+
+// Custom metrics
+const httpRequests = new client.Counter({
+  name: 'http_requests_total',
+  help: 'Total HTTP requests',
+  labelNames: ['method', 'path', 'status']
+});
+
+const processUptime = new client.Gauge({
+  name: 'process_uptime_seconds',
+  help: 'Process uptime in seconds',
+  collect() {
+    this.set(process.uptime());
+  }
+});
+
+// Middleware to count requests (MUST be before routes)
+app.use((req, res, next) => {
+  res.on('finish', () => {
+    httpRequests.inc({
+      method: req.method,
+      path: req.path,
+      status: res.statusCode
+    });
+  });
+  next();
+});
+
 // Routes
 app.get('/', (req, res) => {
   res.json({
-    message: 'Welcome to the Les 8 API!',
-    version: process.env.APP_VERSION || '1.0.0',
+    message: 'Welcome to the Les 8 API by Ivan!',
+    version: process.env.APP_VERSION || '2.0.0',
     environment: process.env.NODE_ENV || 'development'
   });
 });
@@ -19,28 +50,34 @@ app.get('/health', (req, res) => {
   res.status(200).json({
     status: 'healthy',
     timestamp: new Date().toISOString(),
-    version: process.env.APP_VERSION || '1.0.0',
+    version: process.env.APP_VERSION || '2.0.0',
     requestNumber: requestCount
   });
 });
 
-// Metrics endpoint (voor Prometheus)
-app.get('/metrics', (req, res) => {
-  const metrics = `
-# HELP http_requests_total Total number of HTTP requests
-# TYPE http_requests_total counter
-http_requests_total{method="GET",endpoint="/",status="200"} ${requestCount}
+// // Metrics endpoint (voor Prometheus)
+// app.get('/metrics', (req, res) => {
+//   const metrics = `
+// # HELP http_requests_total Total number of HTTP requests
+// # TYPE http_requests_total counter
+// http_requests_total{method="GET",endpoint="/",status="200"} ${requestCount}
 
-# HELP app_info Application information
-# TYPE app_info gauge
-app_info{version="${process.env.APP_VERSION || '1.0.0'}"} 1
+// # HELP app_info Application information
+// # TYPE app_info gauge
+// app_info{version="${process.env.APP_VERSION || '1.0.0'}"} 1
 
-# HELP process_uptime_seconds Process uptime in seconds
-# TYPE process_uptime_seconds gauge
-process_uptime_seconds ${process.uptime()}
-`;
-  res.set('Content-Type', 'text/plain');
-  res.send(metrics);
+// # HELP process_uptime_seconds Process uptime in seconds
+// # TYPE process_uptime_seconds gauge
+// process_uptime_seconds ${process.uptime()}
+// `;
+//   res.set('Content-Type', 'text/plain');
+//   res.send(metrics);
+// });
+
+// Metrics endpoint
+app.get('/metrics', async (req, res) => {
+  res.set('Content-Type', client.register.contentType);
+  res.end(await client.register.metrics());
 });
 
 // Request counter voor metrics
